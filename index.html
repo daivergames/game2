@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>Baby Khim Balut Rush — Custom Pixel GIF-Style</title>
+<style>
+  :root{ --ink:#f5f7ff; --muted:#9aa6b2; --panel:#0b1220; --glass:rgba(255,255,255,.08); --line:rgba(255,255,255,.12); --accent:#ffd166; --ok:#06d6a0; --warn:#ef476f; }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:linear-gradient(180deg,#0b1220,#0e1730);color:var(--ink);font-family:system-ui,Inter,Segoe UI,Roboto,Arial,sans-serif}
+  .wrap{display:grid;grid-template-rows:auto 1fr;min-height:100%}
+  header{display:flex;gap:12px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--glass)}
+  header h1{margin:0;font-size:clamp(16px,3.2vw,22px)}
+  header .hint{margin-left:auto;color:var(--muted);font-size:13px}
+  main{display:grid;place-items:center;padding:8px}
+  .game-shell{position:relative;width:100%;max-width:980px;aspect-ratio:16/9;border-radius:16px;overflow:hidden;background:#0a0f1b;box-shadow:0 10px 40px rgba(0,0,0,.45), inset 0 0 0 1px var(--glass)}
+  canvas{width:100%;height:100%;image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none;display:block}
+  .hud{position:absolute;inset:0;pointer-events:none}
+  .row{position:absolute;left:8px;right:8px;top:8px;display:flex;gap:8px;align-items:center}
+  .pill{pointer-events:auto;background:var(--glass);border:1px solid var(--line);border-radius:10px;padding:6px 10px}
+  .clients{display:flex;gap:6px}
+  .client-pill{display:flex;align-items:center;gap:6px;background:var(--glass);border:1px solid var(--line);border-radius:999px;padding:4px 8px}
+  .bar{width:60px;height:6px;background:rgba(0,0,0,.35);border-radius:6px;overflow:hidden}
+  .bar>i{display:block;height:100%;background:linear-gradient(90deg,#41f1b6,#3ab9ff)}
+  .controls{position:absolute;inset:auto 0 0 0;display:flex;justify-content:space-between;align-items:end;padding:10px;gap:10px;pointer-events:none}
+  .joy{pointer-events:auto;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.06);border:1px solid var(--line);position:relative}
+  .knob{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.28)}
+  .buttons{pointer-events:auto;display:flex;gap:10px}
+  .btn{user-select:none;min-width:90px;padding:14px 16px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;font-weight:700}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>👶🏽 Baby Khim Balut Rush — Custom Pixel (GIF‑style)</h1>
+    <div class="hint">WASD/Arrows + Space · Mobile joystick + Action</div>
+  </header>
+  <main>
+    <div class="game-shell">
+      <canvas id="game" width="960" height="540" aria-label="Game canvas"></canvas>
+      <div class="hud">
+        <div class="row">
+          <div class="clients" id="clients"></div>
+          <div class="pill" id="score">Score: 0</div>
+          <div class="pill" id="timer">90</div>
+          <div class="pill" id="state">Cooking: —</div>
+          <div style="margin-left:auto;display:flex;gap:8px">
+            <button class="pill" id="restart">⟲ Restart</button>
+            <button class="pill" id="pause">⏸ Pause</button>
+          </div>
+        </div>
+        <div class="controls">
+          <div class="joy" id="joy"><div class="knob" id="knob"></div></div>
+          <div class="buttons"><button class="btn" id="actionBtn">Action</button></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<script>
+(function(){
+  // ===== Canvas & HUD =====
+  const cvs = document.getElementById('game');
+  const ctx = cvs.getContext('2d');
+  const HUD = {
+    score: document.getElementById('score'),
+    timer: document.getElementById('timer'),
+    state: document.getElementById('state'),
+    clients: document.getElementById('clients'),
+    restart: document.getElementById('restart'),
+    pause: document.getElementById('pause'),
+    joy: document.getElementById('joy'),
+    knob: document.getElementById('knob'),
+    actionBtn: document.getElementById('actionBtn'),
+  };
+  const W=cvs.width,H=cvs.height;
+  const TILE=16, SCALE=3; // larger pixels
+  ctx.imageSmoothingEnabled = false;
+
+  // ===== Helper: tiny RNG & tween =====
+  const R = (a,b)=>a+Math.random()*(b-a);
+  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  const lerp=(a,b,t)=>a+(b-a)*t;
+
+  // ===== Sprite Factory (procedural sprite sheets) =====
+  function makeCanvas(w,h,draw){ const c=document.createElement('canvas'); c.width=w; c.height=h; const x=c.getContext('2d'); x.imageSmoothingEnabled=false; draw(x); return c; }
+  function toImg(c){ const i=new Image(); i.src=c.toDataURL('image/png'); return i; }
+
+  // Palette
+  const PAL = {
+    skin:'#f0c6a5',
+    hair:'#0b0b0b', // BLACK hair
+    top:'#ff6296',
+    skirt:'#ffd166',
+    shoe:'#3b2f2f',
+    eye:'#231f20',
+    outline:'#000000',
+    white:'#ffffff',
+  };
+
+  // Girl sprite sheet (custom chibi). 24x24 each frame. 4 dirs x 4 frames.
+  function makeGirlSheet(){
+    const fw=24, fh=24, cols=4, rows=4; // 16 frames total
+    const c = makeCanvas(fw*cols, fh*rows, (x)=>{
+      function px(a,b,w,h,color){ x.fillStyle=color; x.fillRect(a,b,w,h); }
+      function drawGirl(xo,yo,dir,frame){
+        // clear
+        x.clearRect(xo,yo,fw,fh);
+        // subtle shadow
+        x.fillStyle='rgba(0,0,0,.25)'; x.fillRect(xo+6,yo+18,12,3);
+        // walk offsets
+        const step = frame===1?1: frame===3?-1:0;
+        const sway = frame%2?1:0;
+        // hair back
+        px(xo+6,yo+3,12,9,PAL.hair);
+        // face
+        px(xo+8,yo+5,8,7,PAL.skin);
+        // eyes by dir
+        if(dir===0){ px(xo+10,yo+8,2,2,PAL.eye); px(xo+14,yo+8,2,2,PAL.eye); }
+        if(dir===1){ px(xo+12,yo+8,2,2,PAL.eye); }
+        if(dir===2){ px(xo+10,yo+8,2,2,PAL.eye); px(xo+14,yo+8,2,2,PAL.eye); }
+        if(dir===3){ px(xo+10,yo+8,2,2,PAL.eye); }
+        // bangs
+        px(xo+7,yo+5,10,3,PAL.hair);
+        // top & skirt
+        px(xo+9,yo+12,6,4,PAL.top);
+        px(xo+8,yo+16,8,4,PAL.skirt);
+        // legs with step
+        px(xo+9,yo+20 + (step>0?1:0),2,3,PAL.shoe);
+        px(xo+13,yo+20 + (step<0?1:0),2,3,PAL.shoe);
+        // hand highlight (for holding items)
+        px(xo+(dir===1?17:5), yo+15,2,2,PAL.skin);
+        // outline box
+        x.strokeStyle='rgba(0,0,0,.6)'; x.strokeRect(xo+.5,yo+.5,fw-1,fh-1);
+      }
+      for(let r=0;r<rows;r++){
+        for(let ccol=0; ccol<cols; ccol++){
+          drawGirl(ccol*fw, r*fh, r, ccol);
+        }
+      }
+    });
+    return { img: toImg(c), fw:24, fh:24, cols:4 };
+  }
+
+  // Client sheets with palette swaps
+  function makeClient(color){ const saveTop=PAL.top, saveSkirt=PAL.skirt; PAL.top=color; PAL.skirt='#9ad1ff'; const s=makeGirlSheet(); PAL.top=saveTop; PAL.skirt=saveSkirt; return s; }
+
+  const girl = makeGirlSheet();
+  const clientSheets = [makeClient('#8fff6a'), makeClient('#6ad7ff'), makeClient('#ff9ad1')];
+
+  // Props / tiles (animated)
+  const tiles = (function(){
+    const t = {};
+    t.floor = makeCanvas(16,16,x=>{ x.fillStyle='#19263d'; x.fillRect(0,0,16,16); x.fillStyle='#213252'; for(let i=0;i<16;i+=4){ x.fillRect(i,0,1,16); x.fillRect(0,i,16,1);} x.fillStyle='#1d2a45'; x.fillRect(0,0,16,1); });
+    t.counter = makeCanvas(16,16,x=>{ x.fillStyle='#4b5563'; x.fillRect(0,0,16,16); x.fillStyle='#a3aab6'; x.fillRect(0,0,16,3); x.fillStyle='#6b7280'; x.fillRect(0,14,16,2); });
+    t.crate = makeCanvas(16,16,x=>{ x.fillStyle='#845a2a'; x.fillRect(0,0,16,16); x.fillStyle='#b9894f'; x.fillRect(2,2,12,12); x.fillStyle='#6a471d'; x.fillRect(0,7,16,2); });
+    // pot base
+    t.pot0 = makeCanvas(16,16,x=>{ x.fillStyle='#2d3748'; x.fillRect(2,8,12,6); x.fillStyle='#9fb9ff'; x.fillRect(4,9,8,3); x.fillStyle='#718096'; x.fillRect(3,7,10,2); });
+    t.pot1 = makeCanvas(16,16,x=>{ x.fillStyle='#2d3748'; x.fillRect(2,8,12,6); x.fillStyle='#cfe0ff'; x.fillRect(4,9,8,3); x.fillStyle='#7f8ea3'; x.fillRect(3,7,10,2); });
+    t.trash = makeCanvas(16,16,x=>{ x.fillStyle='#2f2f2f'; x.fillRect(4,6,8,8); x.fillStyle='#d1d5db'; x.fillRect(5,5,6,2); });
+    return Object.fromEntries(Object.entries(t).map(([k,c])=>[k,toImg(c)]));
+  })();
+
+  // ===== World & Map =====
+  const mapCols = Math.floor(W/(TILE*SCALE));
+  const mapRows = Math.floor(H/(TILE*SCALE));
+  const M = Array.from({length:mapRows},()=>Array.from({length:mapCols},()=> 'floor'));
+  const stations = {
+    crate:{c: Math.floor(mapCols*0.20), r: Math.floor(mapRows*0.40)},
+    pot:{c: Math.floor(mapCols*0.50), r: Math.floor(mapRows*0.40)},
+    counter:{c: Math.floor(mapCols*0.80), r: Math.floor(mapRows*0.40)},
+    trash:{c: Math.floor(mapCols*0.12), r: Math.floor(mapRows*0.82)},
+  };
+  M[stations.crate.r][stations.crate.c] = 'crate';
+  M[stations.pot.r][stations.pot.c] = 'pot';
+  M[stations.counter.r][stations.counter.c] = 'counter';
+  M[stations.trash.r][stations.trash.c] = 'trash';
+
+  // Particles
+  const particles = [];
+  function addParticle(x,y,vx,vy,life,color){ particles.push({x,y,vx,vy,life,age:0,color}); }
+
+  // Cooking state
+  const potState = { state:'empty', t:0, cookTime:5, anim:0 };
+
+  // Player & clients
+  const player = { x: stations.counter.c-3, y: stations.counter.r+6, dir:0, holding:null, speed:4.2, anim:0 };
+  const clients=[]; // {patience:1, sheet, wiggle}
+
+  // HUD helpers
+  function refreshClientHUD(){ HUD.clients.innerHTML=''; clients.forEach(c=>{ const d=document.createElement('div'); d.className='client-pill'; d.innerHTML='🍽️ Balut <div class="bar"><i style="width:'+(c.patience*100).toFixed(0)+'%"></i></div>'; HUD.clients.appendChild(d); }); }
+
+  function spawnClient(){ clients.push({ patience:1, sheet: clientSheets[Math.floor(Math.random()*clientSheets.length)], wiggle:R(0,Math.PI*2) }); refreshClientHUD(); }
+
+  // ===== Input =====
+  const keys = new Set();
+  addEventListener('keydown',e=>{ if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' ','Space','Spacebar','w','a','s','d','W','A','S','D'].includes(e.key)) e.preventDefault(); keys.add(e.key); });
+  addEventListener('keyup',e=>{ keys.delete(e.key); });
+  function keyDir(){ let dx=0,dy=0; if(keys.has('ArrowLeft')||keys.has('a')||keys.has('A')) dx-=1; if(keys.has('ArrowRight')||keys.has('d')||keys.has('D')) dx+=1; if(keys.has('ArrowUp')||keys.has('w')||keys.has('W')) dy-=1; if(keys.has('ArrowDown')||keys.has('s')||keys.has('S')) dy+=1; return {dx,dy}; }
+
+  // Virtual joystick
+  let joyActive=false, joyVec={x:0,y:0};
+  function centerKnob(){ HUD.knob.style.left='50%'; HUD.knob.style.top='50%'; HUD.knob.style.transform='translate(-50%,-50%)'; joyVec.x=joyVec.y=0; }
+  centerKnob();
+  function joyPos(e){ const rect=HUD.joy.getBoundingClientRect(); const t=e.touches?e.touches[0]:e; return { x:t.clientX-rect.left, y:t.clientY-rect.top, r:rect.width/2 }; }
+  HUD.joy.addEventListener('touchstart',e=>{ e.preventDefault(); joyActive=true; });
+  HUD.joy.addEventListener('touchmove',e=>{ e.preventDefault(); if(!joyActive) return; const p=joyPos(e); const cx=HUD.joy.clientWidth/2, cy=HUD.joy.clientHeight/2; let dx=p.x-cx, dy=p.y-cy; const L=Math.hypot(dx,dy), max=cx-10; if(L>max){ dx=dx/L*max; dy=dy/L*max; } HUD.knob.style.left=(cx+dx)+'px'; HUD.knob.style.top=(cy+dy)+'px'; joyVec.x=dx/max; joyVec.y=dy/max; });
+  HUD.joy.addEventListener('touchend',()=>{ joyActive=false; centerKnob(); });
+  HUD.actionBtn.addEventListener('touchstart',e=>{ e.preventDefault(); doAction(); });
+  HUD.actionBtn.addEventListener('click',e=>{ e.preventDefault(); doAction(); });
+
+  // Buttons
+  let running=true, time=90, score=0, spawnEvery=5, lastSpawn=0;
+  HUD.restart.onclick=()=>reset();
+  HUD.pause.onclick=()=>{ running=!running; HUD.pause.textContent=running?'⏸ Pause':'▶️ Resume'; };
+  addEventListener('keydown',e=>{ if(e.key===' '||e.key==='Space'||e.key==='Spacebar') doAction(); });
+
+  function reset(){
+    running=true; time=90; score=0; HUD.timer.textContent='90'; HUD.score.textContent='Score: 0';
+    potState.state='empty'; potState.t=0; potState.anim=0; spawnEvery=5; lastSpawn=0; player.x=stations.counter.c-3; player.y=stations.counter.r+6; player.holding=null; player.anim=0; player.dir=0; clients.length=0; refreshClientHUD();
+    particles.length=0;
+  }
+
+  function doAction(){
+    if(!running) return;
+    const pc=Math.round(player.x), pr=Math.round(player.y);
+    // Egg crate pickup
+    if(!player.holding && pc===stations.crate.c && pr===stations.crate.r){ player.holding='egg'; pop(pc,pr); return; }
+    // Pot interact
+    if(pc===stations.pot.c && pr===stations.pot.r){
+      if(player.holding==='egg' && potState.state==='empty'){ potState.state='cooking'; potState.t=0; player.holding=null; pop(pc,pr); return; }
+      if(!player.holding && potState.state==='done'){ player.holding='balut'; potState.state='empty'; potState.t=0; pop(pc,pr); return; }
+    }
+    // Deliver at counter
+    if(player.holding==='balut' && pc===stations.counter.c && pr===stations.counter.r){ if(clients.length){ clients.shift(); score++; HUD.score.textContent='Score: '+score; refreshClientHUD(); confetti(pc,pr); } player.holding=null; return; }
+    // Trash discard
+    if(player.holding && pc===stations.trash.c && pr===stations.trash.r){ player.holding=null; pop(pc,pr); return; }
+  }
+
+  // Particles helpers
+  function pop(c,r){ const x=c*TILE*SCALE+TILE*SCALE/2, y=r*TILE*SCALE+TILE*SCALE/2; for(let i=0;i<10;i++){ const a=R(0,Math.PI*2), s=R(40,90); addParticle(x,y,Math.cos(a)*s,Math.sin(a)*s, R(0.25,0.6), 'rgba(255,255,255,.8)'); } }
+  function steam(c,r){ const x=c*TILE*SCALE+TILE*SCALE/2, y=r*TILE*SCALE+2; addParticle(x+R(-6,6), y, R(-10,10), R(-30,-50), R(0.6,1.0), 'rgba(255,255,255,.75)'); }
+  function confetti(c,r){ const x=c*TILE*SCALE+TILE*SCALE/2, y=r*TILE*SCALE; const cols=['#ffd166','#06d6a0','#3ab9ff','#ff6ad5']; for(let i=0;i<18;i++){ const a=R(0,Math.PI*2), s=R(60,120); addParticle(x,y,Math.cos(a)*s,Math.sin(a)*s, R(0.6,1.2), cols[i%cols.length]); } }
+
+  // ===== Update & Draw =====
+  let last=performance.now();
+  function update(dt){
+    if(running){
+      time-=dt; if(time<0){ time=0; running=false; }
+      HUD.timer.textContent = Math.ceil(time);
+      // spawn clients
+      lastSpawn+=dt; if(lastSpawn>spawnEvery){ lastSpawn=0; spawnEvery=Math.max(2.0, spawnEvery*0.96); spawnClient(); }
+      // patience
+      for(let i=clients.length-1;i>=0;i--){ clients[i].patience -= dt*0.05*(1+0.25*i); if(clients[i].patience<=0){ clients.splice(i,1); refreshClientHUD(); } }
+      if(Math.random()<0.12) refreshClientHUD();
+      // cooking
+      if(potState.state==='cooking'){ potState.t+=dt; potState.anim+=dt*8; if(Math.random()<0.25) steam(stations.pot.c, stations.pot.r); if(potState.t>=potState.cookTime){ potState.t=potState.cookTime; potState.state='done'; pop(stations.pot.c, stations.pot.r); } }
+      HUD.state.textContent = 'Cooking: ' + (potState.state==='empty'?'—': potState.state==='cooking'? ((potState.t/potState.cookTime*100)|0)+'%':'DONE');
+    }
+
+    // Movement
+    let {dx,dy} = keyDir(); dx+=joyVec.x; dy+=joyVec.y; const L=Math.hypot(dx,dy); if(L>1){ dx/=L; dy/=L; }
+    if(running){ player.x += dx*player.speed*dt; player.y += dy*player.speed*dt; }
+    // clamp to map
+    player.x = clamp(player.x, 1, mapCols-2);
+    player.y = clamp(player.y, 2, mapRows-2);
+    // dir & anim
+    if(Math.abs(dx)>Math.abs(dy)) player.dir = dx>0?1:3; else if(Math.abs(dy)>0.01) player.dir = dy>0?0:2;
+    const moving = L>0.01; player.anim += moving? dt*10 : dt*3; // 10 fps walk
+
+    // particles
+    for(let i=particles.length-1;i>=0;i--){ const p=particles[i]; p.age+=dt; p.x+=p.vx*dt; p.y+=p.vy*dt; p.vx*=0.98; p.vy*=0.98; if(p.age>=p.life) particles.splice(i,1); }
+  }
+
+  function draw(){
+    ctx.clearRect(0,0,W,H);
+    // tilemap
+    for(let r=0;r<mapRows;r++){
+      for(let c=0;c<mapCols;c++){
+        const name=M[r][c];
+        let src=tiles.floor;
+        if(name==='counter') src=tiles.counter; else if(name==='pot') src = (potState.state==='cooking' && Math.floor(potState.anim)%2)? tiles.pot1 : tiles.pot0; else if(name==='crate') src=tiles.crate; else if(name==='trash') src=tiles.trash;
+        ctx.drawImage(src, c*TILE*SCALE, r*TILE*SCALE, TILE*SCALE, TILE*SCALE);
+      }
+    }
+
+    // Clients (idle wiggle near counter)
+    for(let i=0;i<clients.length;i++){
+      const baseC = stations.counter.c - 1 + (i%2?1:-1); const baseR = stations.counter.r - 2 - i;
+      const shimmy = Math.sin((performance.now()/300) + clients[i].wiggle)*0.2;
+      const f = Math.floor((performance.now()/100)%4);
+      const sh = clients[i].sheet;
+      const sx = f*sh.fw, sy = 0*sh.fh; // facing down toward player
+      const dx = Math.round((baseC+shimmy)*TILE*SCALE - (sh.fw*SCALE)/2);
+      const dy = Math.round(baseR*TILE*SCALE - (sh.fh*SCALE)/2);
+      ctx.drawImage(sh.img, sx, sy, sh.fw, sh.fh, dx, dy, sh.fw*SCALE, sh.fh*SCALE);
+    }
+
+    // Player sprite
+    const g = girl; const ff = Math.floor(player.anim)%4; const sx = ff*g.fw, sy = player.dir*g.fh; const dx = Math.round(player.x*TILE*SCALE - (g.fw*SCALE)/2); const dy = Math.round(player.y*TILE*SCALE - (g.fh*SCALE)/2);
+    ctx.drawImage(g.img, sx, sy, g.fw, g.fh, dx, dy, g.fw*SCALE, g.fh*SCALE);
+
+    // Holding bubble
+    if(player.holding){ ctx.fillStyle='rgba(0,0,0,.55)'; ctx.fillRect(dx, dy-12, 26, 10); ctx.fillStyle='#fff'; ctx.font='10px monospace'; ctx.fillText(player.holding==='egg'?'EGG':'BAL', dx+4, dy-4); }
+
+    // Particles
+    for(const p of particles){ ctx.fillStyle=p.color; ctx.fillRect(p.x|0, p.y|0, 2, 2); }
+
+    // Game over overlay
+    if(!running && time<=0){ ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillRect(0,0,W,H); ctx.fillStyle='#fff'; ctx.font='bold 34px system-ui'; ctx.textAlign='center'; ctx.fillText("Time's Up!", W/2, H/2-20); ctx.font='20px system-ui'; ctx.fillText('Score: '+score+' balut delivered', W/2, H/2+12); }
+  }
+
+  function loop(now){ const dt=Math.min(0.033,(now-last)/1000); last=now; update(dt); draw(); requestAnimationFrame(loop); }
+
+  reset();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
